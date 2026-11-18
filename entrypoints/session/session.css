@@ -136,3 +136,17 @@
 .hint p {
   margin: 0;
 }
+
+.stop-alarm {
+  border-color: var(--accent);
+}
+
+.foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+.foot p {
+  margin: 0;
+}

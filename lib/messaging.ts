@@ -40,7 +40,9 @@ export type Request =
   | { type: 'settings/update'; patch: unknown }
   | { type: 'settings/reset' }
   | { type: 'blocklist/unlock-domain'; domain: string }
-  | { type: 'alarm/dismiss' };
+  | { type: 'alarm/dismiss' }
+  /** From the offscreen document: playback finished. */
+  | { type: 'audio/idle' };
 
 export type AppState = {
   session: ActiveSession | null;
@@ -48,6 +50,8 @@ export type AppState = {
   summary: SessionSummary | null;
   /** Host permissions currently granted, so UI can request missing ones on a user gesture. */
   access: HostAccess;
+  /** The end-of-phase alarm is repeating until dismissed. */
+  ringing: boolean;
 };
 
 export type Response =
@@ -65,6 +69,7 @@ const SIMPLE_TYPES = new Set<Request['type']>([
   'session/get-state',
   'settings/reset',
   'alarm/dismiss',
+  'audio/idle',
 ]);
 
 const MAX_WORKSPACE_TABS = 10;

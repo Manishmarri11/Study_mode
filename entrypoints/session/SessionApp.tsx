@@ -7,6 +7,7 @@ import { allowedActions } from '../../lib/session';
 import { badgeText, formatClock, phaseElapsedMs, remainingMs } from '../../lib/timer-math';
 import type { ActiveSession, LogEntry, Phase, Settings } from '../../lib/schema';
 import { missingAccess, originPattern, type HostAccess } from '../../lib/blocking';
+import { NotifyToggle } from '../../components/NotifyToggle';
 
 const sessionId = new URLSearchParams(location.search).get('session');
 
@@ -21,10 +22,10 @@ export function SessionApp() {
   useTheme(state?.settings.theme);
 
   if (!state) return <main className="session-page" aria-busy="true" />;
-  const { session, settings, summary, access } = state;
+  const { session, settings, summary, access, ringing } = state;
 
   if (session && session.id === sessionId) {
-    return <ActiveView session={session} settings={settings} access={access} />;
+    return <ActiveView session={session} settings={settings} access={access} ringing={ringing} />;
   }
   if (summary && summary.sessionId === sessionId) {
     return <SummaryView entry={summary.entry} />;
@@ -43,10 +44,12 @@ function ActiveView({
   session: s,
   settings,
   access,
+  ringing,
 }: {
   session: ActiveSession;
   settings: Settings;
   access: HostAccess;
+  ringing: boolean;
 }) {
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
@@ -188,6 +191,16 @@ function ActiveView({
           </div>
         )}
 
+        {ringing && (
+          <button
+            type="button"
+            className="btn stop-alarm"
+            onClick={() => act('alarm/dismiss')}
+            autoFocus
+          >
+            Stop alarm
+          </button>
+        )}
         <div className="finish-row">{finishButton}</div>
         {error && (
           <p className="error" role="alert">
@@ -198,7 +211,8 @@ function ActiveView({
 
       <AccessHint session={s} settings={settings} access={access} />
       <footer className="foot muted">
-        Blocking applies to this window only. It adds friction, it is not a lock.
+        <NotifyToggle enabled={settings.alarm.notify} />
+        <p>Blocking applies to this window only. It adds friction, it is not a lock.</p>
       </footer>
       <LiveRegion text={announcement} />
     </main>

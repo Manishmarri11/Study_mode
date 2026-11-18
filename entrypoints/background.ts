@@ -3,6 +3,8 @@ import { defineBackground } from 'wxt/utils/define-background';
 import {
   handleRequest,
   onAlarm,
+  onNotificationClicked,
+  onNotificationClosed,
   onPermissionsChanged,
   onTabEnteredWindow,
   onTabLeftWindow,
@@ -56,7 +58,22 @@ export default defineBackground(() => {
     if (changeInfo.url) void onTabUrlChanged(tabId, tab.windowId, changeInfo.url);
   });
 
-  browser.permissions.onAdded.addListener(() => void onPermissionsChanged());
+  // `notifications` is optional: the API object only exists once the permission is granted.
+  let notificationListeners = false;
+  const registerNotificationListeners = () => {
+    if (notificationListeners || !browser.notifications) return;
+    notificationListeners = true;
+    browser.notifications.onClicked.addListener((id) => void onNotificationClicked(id));
+    browser.notifications.onClosed.addListener(
+      (id, byUser) => void onNotificationClosed(id, byUser),
+    );
+  };
+  registerNotificationListeners();
+
+  browser.permissions.onAdded.addListener(() => {
+    registerNotificationListeners();
+    void onPermissionsChanged();
+  });
   browser.permissions.onRemoved.addListener(() => void onPermissionsChanged());
 
   browser.runtime.onStartup.addListener(() => void recover());

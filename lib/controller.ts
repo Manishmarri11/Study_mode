@@ -47,8 +47,19 @@ import {
   setActiveSession,
   setLastSummary,
   setSettings,
+  getRinging,
+  setRinging,
 } from './storage';
 import type { AppState, Request, Response, StartOverrides } from './messaging';
+import { closeOffscreen, playSound, stopSound } from './audio';
+import {
+  clearNotification,
+  NOTIFICATION_ID,
+  phaseEndText,
+  showNotification,
+  warnText,
+} from './notifications';
+import type { PhaseEndEvent } from './session';
 import {
   createSessionWindow,
   focusWindow,
@@ -70,13 +81,14 @@ export function serialize<T>(fn: () => Promise<T>): Promise<T> {
 // ---------- state ----------
 
 export async function getState(): Promise<AppState> {
-  const [session, settings, summary, access] = await Promise.all([
+  const [session, settings, summary, access, ringing] = await Promise.all([
     getActiveSession(),
     getSettings(),
     getLastSummary(),
     getHostAccess(),
+    getRinging(),
   ]);
-  return { session, settings, summary, access };
+  return { session, settings, summary, access, ringing };
 }
 
 async function commit(next: ActiveSession, settings: Settings): Promise<void> {
@@ -94,7 +106,53 @@ async function clearEffects(): Promise<void> {
   await clearSessionRules();
   await Promise.all(Object.values(ALARM).map((n) => browser.alarms.clear(n)));
   await browser.action.setBadgeText({ text: '' });
+  await dismissAlarm();
+  await clearNotification(NOTIFICATION_ID.warn);
 }
+
+// ---------- alarm sound + notifications ----------
+
+/** Rings for the end of a phase: sound, optional notification, ringing flag. */
+async function ring(event: PhaseEndEvent, after: ActiveSession, settings: Settings): Promise<void> {
+  const { sound, volume, repeatUntilDismissed, notify } = settings.alarm;
+  const repeat = repeatUntilDismissed && sound !== 'none';
+  await setRinging(repeat);
+  await playSound(sound, volume, repeat).catch((e: unknown) => console.warn('[audio]', e));
+  if (notify) {
+    await showNotification(NOTIFICATION_ID.phaseEnd, phaseEndText(event, after), {
+      requireInteraction: repeatUntilDismissed,
+    });
+  }
+}
+
+async function warn(s: ActiveSession, settings: Settings): Promise<void> {
+  const min = settings.alarm.warnBeforeMin;
+  if (min === null || s.phase !== 'focus' || s.pausedAt !== null || s.awaitingChoice) return;
+  // A quieter, shorter cue than the end-of-phase alarm.
+  if (settings.alarm.sound !== 'none') {
+    await playSound('soft', settings.alarm.volume * 0.6, false).catch(() => {});
+  }
+  if (settings.alarm.notify) await showNotification(NOTIFICATION_ID.warn, warnText(min));
+}
+
+/** Stops a ringing alarm and clears its notification. Safe to call any time. */
+async function dismissAlarm(): Promise<void> {
+  if (await getRinging()) await setRinging(false);
+  await stopSound().catch(() => {});
+  await clearNotification(NOTIFICATION_ID.phaseEnd);
+}
+
+/** Any of these user actions also silences a ringing alarm. */
+const DISMISSING: ReadonlySet<Request['type']> = new Set([
+  'session/pause',
+  'session/resume',
+  'session/skip',
+  'session/extend',
+  'session/take-break',
+  'session/start-focus',
+  'session/finish',
+  'alarm/dismiss',
+]);
 
 async function syncRules(s: ActiveSession, settings: Settings): Promise<void> {
   if (!isBlockingActive(s, settings.breaks.blockDuringBreak)) {
@@ -213,7 +271,10 @@ async function mutate(fn: Mutator): Promise<Response> {
 }
 
 export function handleRequest(req: Request): Promise<Response> {
-  return serialize(() => route(req));
+  return serialize(async () => {
+    if (DISMISSING.has(req.type) && (await getRinging())) await dismissAlarm();
+    return route(req);
+  });
 }
 
 async function route(req: Request): Promise<Response> {
@@ -264,8 +325,13 @@ async function route(req: Request): Promise<Response> {
           : null,
       );
     case 'alarm/dismiss':
-      // Implemented in milestone 6.
-      return { ok: false, error: 'not-implemented', state: await getState() };
+      await dismissAlarm();
+      return { ok: true, state: await getState() };
+    case 'audio/idle':
+      // The offscreen document finished playing: close it so it doesn't linger.
+      await setRinging(false);
+      await closeOffscreen();
+      return { ok: true, state: await getState() };
   }
 }
 
@@ -333,6 +399,27 @@ export function onAlarm(name: string): Promise<void> {
     if (name === ALARM.phaseEnd) await handlePhaseEnd(s, settings);
     else if (name === ALARM.badge) await updateBadge(s, settings);
     else if (name === ALARM.unlockExpiry) await commit(pruneUnlocks(s, Date.now()), settings);
+    else if (name === ALARM.warn) await warn(s, settings);
+  });
+}
+
+/** Clicking a notification brings the session window forward; closing it dismisses. */
+export function onNotificationClicked(id: string): Promise<void> {
+  return serialize(async () => {
+    if (!id.startsWith('fw-')) return;
+    await dismissAlarm();
+    await clearNotification(id);
+    const s = await getActiveSession();
+    if (s) {
+      await focusWindow(s.windowId);
+      await browser.tabs.update(s.sessionTabId, { active: true }).catch(() => undefined);
+    }
+  });
+}
+
+export function onNotificationClosed(id: string, byUser: boolean): Promise<void> {
+  return serialize(async () => {
+    if (byUser && id === NOTIFICATION_ID.phaseEnd) await dismissAlarm();
   });
 }
 
@@ -341,8 +428,9 @@ async function handlePhaseEnd(s: ActiveSession, settings: Settings): Promise<voi
     await syncEffects(s, settings); // stale or early alarm: just reschedule
     return;
   }
-  const { session } = onPhaseTimerEnd(s, Date.now());
+  const { session, event } = onPhaseTimerEnd(s, Date.now());
   await commit(session, settings);
+  await ring(event, session, settings);
 }
 
 export function onWindowRemoved(windowId: number): Promise<void> {

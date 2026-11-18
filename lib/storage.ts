@@ -108,3 +108,17 @@ export async function getLastSummary(): Promise<SessionSummary | null> {
 export async function setLastSummary(summary: SessionSummary): Promise<void> {
   await browser.storage.local.set({ [KEYS.lastSummary]: summary });
 }
+
+// ---------- alarm ringing flag (session storage: survives worker restarts, not browser restarts) ----------
+
+const RINGING_KEY = 'ringing';
+
+export async function getRinging(): Promise<boolean> {
+  const data = await browser.storage.session.get(RINGING_KEY);
+  return data[RINGING_KEY] === true;
+}
+
+export async function setRinging(ringing: boolean): Promise<void> {
+  if (ringing) await browser.storage.session.set({ [RINGING_KEY]: true });
+  else await browser.storage.session.remove(RINGING_KEY);
+}
