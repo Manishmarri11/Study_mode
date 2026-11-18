@@ -1,0 +1,321 @@
+/**
+ * Background-side orchestration. The ONLY module that mutates activeSession, alarms,
+ * blocking rules and the badge. All mutations run through a single serial queue so that
+ * concurrent events (tab created + message + alarm) never interleave.
+ */
+import { browser } from 'wxt/browser';
+import {
+  addTab,
+  allowedActions,
+  breakAfterFocus,
+  createSession,
+  decideRecovery,
+  enterPhase,
+  extend,
+  isTimerDue,
+  onPhaseTimerEnd,
+  pause,
+  planFromSettings,
+  removeTab,
+  resume,
+  skip,
+  toLogEntry,
+} from './session';
+import { ALARM, badgeText, plannedAlarms, remainingMs } from './timer-math';
+import { mergeSettings, type ActiveSession, type EndedBy, type Settings } from './schema';
+import {
+  appendLog,
+  getActiveSession,
+  getLastSummary,
+  getSettings,
+  resetSettings,
+  setActiveSession,
+  setLastSummary,
+  setSettings,
+} from './storage';
+import type { AppState, Request, Response, StartOverrides } from './messaging';
+import {
+  createSessionWindow,
+  focusWindow,
+  reopenSessionTab,
+  tabsInWindow,
+  windowExists,
+} from './windows';
+
+// ---------- serial queue ----------
+
+let queue: Promise<unknown> = Promise.resolve();
+
+export function serialize<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn, fn);
+  queue = run.catch((e: unknown) => console.error('[focus-window]', e));
+  return run;
+}
+
+// ---------- state ----------
+
+export async function getState(): Promise<AppState> {
+  const [session, settings, summary] = await Promise.all([
+    getActiveSession(),
+    getSettings(),
+    getLastSummary(),
+  ]);
+  return { session, settings, summary };
+}
+
+async function commit(next: ActiveSession, settings: Settings): Promise<void> {
+  await setActiveSession(next);
+  await syncEffects(next, settings);
+}
+
+/** Brings alarms and badge in line with the session (blocking rules join in milestone 5). */
+async function syncEffects(s: ActiveSession, settings: Settings): Promise<void> {
+  await Promise.all([syncAlarms(s, settings), updateBadge(s, settings)]);
+}
+
+async function clearEffects(): Promise<void> {
+  await Promise.all([
+    browser.alarms.clear(ALARM.phaseEnd),
+    browser.alarms.clear(ALARM.warn),
+    browser.alarms.clear(ALARM.badge),
+  ]);
+  await browser.action.setBadgeText({ text: '' });
+}
+
+async function syncAlarms(s: ActiveSession, settings: Settings): Promise<void> {
+  const planned = plannedAlarms(s, settings.alarm.warnBeforeMin);
+  const names = new Set(planned.map((a) => a.name));
+  await Promise.all(
+    [ALARM.phaseEnd, ALARM.warn].filter((n) => !names.has(n)).map((n) => browser.alarms.clear(n)),
+  );
+  for (const a of planned) await browser.alarms.create(a.name, { when: a.when });
+
+  // Fallback badge refresh once a minute while a timed session runs.
+  const wantBadgeTick = settings.alarm.badgeCountdown && s.endsAt !== null;
+  if (wantBadgeTick) {
+    const existing = await browser.alarms.get(ALARM.badge);
+    if (!existing) await browser.alarms.create(ALARM.badge, { periodInMinutes: 1 });
+  } else {
+    await browser.alarms.clear(ALARM.badge);
+  }
+}
+
+const BADGE_COLORS = { focus: '#5b5bd6', break: '#2f9e6e' } as const;
+
+export async function updateBadge(s: ActiveSession, settings: Settings): Promise<void> {
+  let text = '';
+  if (settings.alarm.badgeCountdown) {
+    if (s.awaitingChoice) text = '!';
+    else if (s.pausedAt !== null) text = '||';
+    else text = badgeText(remainingMs(s, Date.now()));
+  }
+  await browser.action.setBadgeText({ text });
+  await browser.action.setBadgeBackgroundColor({
+    color: s.phase === 'focus' ? BADGE_COLORS.focus : BADGE_COLORS.break,
+  });
+}
+
+// ---------- start / finish ----------
+
+async function startSession(o: StartOverrides): Promise<Response> {
+  const existing = await getActiveSession();
+  if (existing) {
+    if (await windowExists(existing.windowId)) {
+      await focusWindow(existing.windowId);
+      return { ok: false, error: 'already-active', state: await getState() };
+    }
+    await finalize(existing, 'windowClosed');
+  }
+
+  const settings = await getSettings();
+  const id = crypto.randomUUID();
+  const created = await createSessionWindow(id, o.workspaceUrls ?? []);
+  const session = createSession({
+    id,
+    ...created,
+    ...(o.task ? { task: o.task } : {}),
+    endMode: o.endMode,
+    plan: planFromSettings(settings.timer, o.endMode, o.customMin),
+    strictness: o.strictness ?? settings.blocking.strictness,
+    ruleMode: o.ruleMode ?? settings.blocking.ruleMode,
+    now: Date.now(),
+  });
+  // Remember the length choice for next time; overrides never touch the saved defaults.
+  const remembered = mergeSettings(settings, {
+    lastChoice: {
+      endMode: o.endMode,
+      customMin: o.customMin ?? settings.lastChoice.customMin,
+    },
+  });
+  await setSettings(remembered);
+  await commit(session, remembered);
+  return { ok: true, state: await getState() };
+}
+
+/** Ends the session: log it, store the summary, remove all effects. Window stays open. */
+async function finalize(s: ActiveSession, endedBy: EndedBy): Promise<void> {
+  const entry = toLogEntry(s, Date.now(), endedBy);
+  await appendLog(entry);
+  await setLastSummary({ sessionId: s.id, entry });
+  await setActiveSession(null);
+  await clearEffects();
+}
+
+// ---------- message handling ----------
+
+type Mutator = (s: ActiveSession, settings: Settings, now: number) => ActiveSession | null;
+
+/** Applies a pure transition if allowed. Returns an error response when not. */
+async function mutate(fn: Mutator): Promise<Response> {
+  const [s, settings] = await Promise.all([getActiveSession(), getSettings()]);
+  if (!s) return { ok: false, error: 'no-session', state: await getState() };
+  const next = fn(s, settings, Date.now());
+  if (!next) return { ok: false, error: 'not-allowed', state: await getState() };
+  if (next !== s) await commit(next, settings);
+  return { ok: true, state: await getState() };
+}
+
+export function handleRequest(req: Request): Promise<Response> {
+  return serialize(() => route(req));
+}
+
+async function route(req: Request): Promise<Response> {
+  switch (req.type) {
+    case 'session/get-state':
+      return { ok: true, state: await getState() };
+    case 'session/start':
+      return startSession(req.overrides);
+    case 'session/pause':
+      return mutate((s, st, now) =>
+        allowedActions(s, st.timer).pause ? pause(s, now, 'user') : null,
+      );
+    case 'session/resume':
+      return mutate((s, st, now) => (allowedActions(s, st.timer).resume ? resume(s, now) : null));
+    case 'session/skip':
+      return mutate((s, st, now) => (allowedActions(s, st.timer).skip ? skip(s, now) : null));
+    case 'session/extend':
+      return mutate((s, st, now) =>
+        allowedActions(s, st.timer).extend ? extend(s, now, st.timer.extendMin) : null,
+      );
+    case 'session/take-break':
+      return mutate((s, st, now) =>
+        allowedActions(s, st.timer).takeBreak ? enterPhase(s, breakAfterFocus(s), now) : null,
+      );
+    case 'session/start-focus':
+      return mutate((s, st, now) =>
+        allowedActions(s, st.timer).startFocus ? enterPhase(s, 'focus', now) : null,
+      );
+    case 'session/finish': {
+      const s = await getActiveSession();
+      if (!s) return { ok: false, error: 'no-session', state: await getState() };
+      await finalize(s, s.awaitingChoice ? 'timer' : 'finished');
+      return { ok: true, state: await getState() };
+    }
+    case 'session/focus-window': {
+      const s = await getActiveSession();
+      if (s) await focusWindow(s.windowId);
+      return { ok: true, state: await getState() };
+    }
+    case 'settings/update':
+      return updateSettings(req.patch);
+    case 'settings/reset':
+      return updateSettings(null);
+    case 'blocklist/unlock-domain':
+    case 'alarm/dismiss':
+      // Implemented in milestones 5 and 6.
+      return { ok: false, error: 'not-implemented', state: await getState() };
+  }
+}
+
+async function updateSettings(patch: unknown | null): Promise<Response> {
+  const current = await getSettings();
+  if (patch === null) await resetSettings();
+  else await setSettings(mergeSettings(current, patch));
+  const s = await getActiveSession();
+  if (s) await syncEffects(s, await getSettings());
+  return { ok: true, state: await getState() };
+}
+
+// ---------- browser events ----------
+
+export function onAlarm(name: string): Promise<void> {
+  return serialize(async () => {
+    const [s, settings] = await Promise.all([getActiveSession(), getSettings()]);
+    if (!s) return;
+    if (name === ALARM.phaseEnd) await handlePhaseEnd(s, settings);
+    else if (name === ALARM.badge) await updateBadge(s, settings);
+  });
+}
+
+async function handlePhaseEnd(s: ActiveSession, settings: Settings): Promise<void> {
+  if (!isTimerDue(s, Date.now())) {
+    await syncEffects(s, settings); // stale or early alarm: just reschedule
+    return;
+  }
+  const { session } = onPhaseTimerEnd(s, Date.now());
+  await commit(session, settings);
+}
+
+export function onWindowRemoved(windowId: number): Promise<void> {
+  return serialize(async () => {
+    const s = await getActiveSession();
+    if (s && s.windowId === windowId) await finalize(s, 'windowClosed');
+  });
+}
+
+export function onTabEnteredWindow(tabId: number, windowId: number): Promise<void> {
+  return serialize(async () => {
+    const s = await getActiveSession();
+    if (!s || s.windowId !== windowId || s.tabIds.includes(tabId)) return;
+    await commit(addTab(s, tabId), await getSettings());
+  });
+}
+
+export function onTabLeftWindow(
+  tabId: number,
+  opts: { windowClosing: boolean; removed: boolean },
+): Promise<void> {
+  return serialize(async () => {
+    const s = await getActiveSession();
+    if (!s || !s.tabIds.includes(tabId)) return;
+    if (opts.windowClosing) return; // onWindowRemoved finalizes
+    let next = removeTab(s, tabId);
+    if (opts.removed && tabId === s.sessionTabId && (await windowExists(s.windowId))) {
+      // Keep the timer visible: the session tab comes back pinned.
+      const newId = await reopenSessionTab(s.windowId, s.id);
+      next = addTab({ ...next, sessionTabId: newId }, newId);
+    }
+    await commit(next, await getSettings());
+  });
+}
+
+// ---------- recovery ----------
+
+/** Runs on every service worker start, browser startup and install/update. */
+export function recover(): Promise<void> {
+  return serialize(async () => {
+    const [s, settings] = await Promise.all([getActiveSession(), getSettings()]);
+    const tabs = s ? await tabsInWindow(s.windowId) : null;
+    const decision = decideRecovery(s, tabs !== null, Date.now());
+    switch (decision.kind) {
+      case 'cleanup':
+        await clearEffects();
+        return;
+      case 'finalize':
+        if (s) await finalize(s, decision.endedBy);
+        return;
+      case 'phaseEnd':
+        if (s) await handlePhaseEnd(reconcileTabs(s, tabs ?? []), settings);
+        return;
+      case 'restore':
+        if (s) await commit(reconcileTabs(s, tabs ?? []), settings);
+        return;
+    }
+  });
+}
+
+/** Tab IDs may have drifted while the worker slept: trust the live window. */
+function reconcileTabs(s: ActiveSession, live: number[]): ActiveSession {
+  const tabIds = live.includes(s.sessionTabId) ? live : [s.sessionTabId, ...live];
+  return { ...s, tabIds };
+}

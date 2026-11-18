@@ -1,0 +1,64 @@
+/*
+ * Theme tokens. Each preset defines light and dark values with light-dark(),
+ * and data-mode picks the color-scheme. Text/background pairs are chosen for
+ * WCAG AA contrast (4.5:1 or better) in both schemes.
+ */
+
+:root {
+  color-scheme: light dark;
+}
+:root[data-mode='light'] {
+  color-scheme: light;
+}
+:root[data-mode='dark'] {
+  color-scheme: dark;
+}
+
+:root,
+:root[data-theme='calm'] {
+  --bg: light-dark(#f6f5fb, #16151f);
+  --surface: light-dark(#ffffff, #201f2c);
+  --text: light-dark(#1f1d2b, #ecebf5);
+  --muted: light-dark(#55536a, #a9a7bd);
+  --border: light-dark(#dddbe9, #34324a);
+  --accent: light-dark(#5b5bd6, #a5a4f3);
+  --accent-text: light-dark(#ffffff, #16151f);
+  --accent-soft: light-dark(#ecebfc, #2a2944);
+  --danger: light-dark(#b42318, #ff9b8f);
+}
+
+:root[data-theme='forest'] {
+  --bg: light-dark(#f3f6f2, #111a14);
+  --surface: light-dark(#ffffff, #18241c);
+  --text: light-dark(#1b2a1f, #e4efe6);
+  --muted: light-dark(#4b5d50, #9fb5a5);
+  --border: light-dark(#d5e0d7, #2b3d31);
+  --accent: light-dark(#2f7a4c, #7fcf9b);
+  --accent-text: light-dark(#ffffff, #0f1a13);
+  --accent-soft: light-dark(#e2f0e6, #1f3527);
+  --danger: light-dark(#b42318, #ff9b8f);
+}
+
+:root[data-theme='dusk'] {
+  --bg: light-dark(#fbf4ef, #1c1416);
+  --surface: light-dark(#ffffff, #261c1f);
+  --text: light-dark(#2b1f1d, #f3e7e3);
+  --muted: light-dark(#6a5550, #c0a9a3);
+  --border: light-dark(#ecdcd3, #3e2e31);
+  --accent: light-dark(#b4532a, #f0a07a);
+  --accent-text: light-dark(#ffffff, #1c1416);
+  --accent-soft: light-dark(#f8e6dc, #3a2622);
+  --danger: light-dark(#a3221a, #ff9b8f);
+}
+
+:root[data-theme='paper'] {
+  --bg: light-dark(#fbfaf7, #1a1a1a);
+  --surface: light-dark(#ffffff, #222222);
+  --text: light-dark(#222222, #ededed);
+  --muted: light-dark(#595959, #a8a8a8);
+  --border: light-dark(#e2e0da, #3a3a3a);
+  --accent: light-dark(#2b2b2b, #e8e8e8);
+  --accent-text: light-dark(#ffffff, #1a1a1a);
+  --accent-soft: light-dark(#efede7, #303030);
+  --danger: light-dark(#b42318, #ff9b8f);
+}

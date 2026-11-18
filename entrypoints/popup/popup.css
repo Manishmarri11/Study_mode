@@ -1,0 +1,45 @@
+body {
+  width: 320px;
+}
+
+.popup {
+  padding: 1rem;
+}
+
+.title {
+  font-size: 1.15rem;
+  margin-bottom: 0.9rem;
+}
+
+fieldset {
+  border: none;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+legend {
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+.lengths .check {
+  margin-bottom: 0.35rem;
+}
+.mins {
+  width: 4.5rem !important;
+  padding: 0.2rem 0.4rem !important;
+}
+
+.running {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.running .task {
+  margin: 0;
+  font-weight: 600;
+}
+.running .clock {
+  font-size: 2.4rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}

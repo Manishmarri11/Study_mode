@@ -1,0 +1,126 @@
+.session-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem 1.5rem;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.top .btn-link {
+  margin-left: auto;
+}
+
+.phase-pill {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 700;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+}
+
+.center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.75rem;
+  max-width: 720px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.task {
+  font-size: 1.6rem;
+  font-weight: 600;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.clock {
+  font-size: clamp(4rem, 16vw, 9rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  margin: 0;
+  line-height: 1;
+}
+.clock[data-paused] {
+  opacity: 0.55;
+}
+.clock.small {
+  font-size: 2.5rem;
+}
+
+.status {
+  min-height: 1.5em;
+  margin: 0;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: center;
+}
+
+.finish-row {
+  margin-top: 1.25rem;
+}
+.finish {
+  font-size: 1.1rem;
+  padding: 0.75rem 1.75rem;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.foot {
+  text-align: center;
+  font-size: 0.85rem;
+}
+
+.minimal {
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.minimal .phase {
+  margin: 0;
+  color: var(--muted);
+}
+
+.ended,
+.summary {
+  margin: auto;
+  text-align: center;
+}
+.summary h1:focus {
+  outline: none;
+}
+
+.stats {
+  display: flex;
+  gap: 2rem;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin: 1rem 0;
+}
+.stats dt {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.stats dd {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
