@@ -3,8 +3,10 @@ import { defineBackground } from 'wxt/utils/define-background';
 import {
   handleRequest,
   onAlarm,
+  onPermissionsChanged,
   onTabEnteredWindow,
   onTabLeftWindow,
+  onTabUrlChanged,
   onWindowRemoved,
   recover,
 } from '../lib/controller';
@@ -35,7 +37,7 @@ export default defineBackground(() => {
   browser.windows.onRemoved.addListener((windowId) => void onWindowRemoved(windowId));
 
   browser.tabs.onCreated.addListener((tab) => {
-    if (tab.id !== undefined) void onTabEnteredWindow(tab.id, tab.windowId);
+    if (tab.id !== undefined) void onTabEnteredWindow(tab.id, tab.windowId, { created: true });
   });
   browser.tabs.onAttached.addListener(
     (tabId, info) => void onTabEnteredWindow(tabId, info.newWindowId),
@@ -47,6 +49,15 @@ export default defineBackground(() => {
   browser.tabs.onDetached.addListener(
     (tabId) => void onTabLeftWindow(tabId, { windowClosing: false, removed: false }),
   );
+
+  // Blocking safety net (new-tab race / declined redirects). changeInfo.url is only
+  // present for hosts we have access to, which is the set that should have redirected.
+  browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.url) void onTabUrlChanged(tabId, tab.windowId, changeInfo.url);
+  });
+
+  browser.permissions.onAdded.addListener(() => void onPermissionsChanged());
+  browser.permissions.onRemoved.addListener(() => void onPermissionsChanged());
 
   browser.runtime.onStartup.addListener(() => void recover());
   browser.runtime.onInstalled.addListener(() => void recover());

@@ -1,7 +1,7 @@
 import { test as base, chromium, type BrowserContext, type Worker } from '@playwright/test';
 import path from 'node:path';
 
-const extensionPath = path.resolve('.output/chrome-mv3');
+const extensionPath = path.resolve('.output-e2e/chrome-mv3');
 
 type Fixtures = {
   context: BrowserContext;
@@ -12,10 +12,18 @@ type Fixtures = {
 export const test = base.extend<Fixtures>({
   // eslint-disable-next-line no-empty-pattern
   context: async ({}, use) => {
+    const port = process.env.FW_SITE_PORT;
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
       headless: !!process.env.HEADLESS,
-      args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
+      args: [
+        `--disable-extensions-except=${extensionPath}`,
+        `--load-extension=${extensionPath}`,
+        // Serve every *.example host from the local test server (see global-setup.ts).
+        `--host-resolver-rules=MAP *.example 127.0.0.1:${port}`,
+        // Plain http test sites: don't let Chrome try https first.
+        '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable',
+      ],
     });
     await use(context);
     await context.close();
@@ -31,3 +39,5 @@ export const test = base.extend<Fixtures>({
 });
 
 export const expect = test.expect;
+
+export const site = (hostPath: string) => `http://${hostPath}`;

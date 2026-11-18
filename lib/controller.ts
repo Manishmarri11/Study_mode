@@ -12,15 +12,30 @@ import {
   decideRecovery,
   enterPhase,
   extend,
+  isBlockingActive,
   isTimerDue,
+  nextUnlockExpiry,
   onPhaseTimerEnd,
   pause,
   planFromSettings,
+  pruneUnlocks,
   removeTab,
   resume,
   skip,
   toLogEntry,
+  unlockDomain,
 } from './session';
+import {
+  applySessionRules,
+  blockedDomainFor,
+  blockedPageUrl,
+  buildSessionRules,
+  clearSessionRules,
+  getHostAccess,
+  hostMatches,
+  loosensRestrictions,
+  missingAccess,
+} from './blocking';
 import { ALARM, badgeText, plannedAlarms, remainingMs } from './timer-math';
 import { mergeSettings, type ActiveSession, type EndedBy, type Settings } from './schema';
 import {
@@ -55,12 +70,13 @@ export function serialize<T>(fn: () => Promise<T>): Promise<T> {
 // ---------- state ----------
 
 export async function getState(): Promise<AppState> {
-  const [session, settings, summary] = await Promise.all([
+  const [session, settings, summary, access] = await Promise.all([
     getActiveSession(),
     getSettings(),
     getLastSummary(),
+    getHostAccess(),
   ]);
-  return { session, settings, summary };
+  return { session, settings, summary, access };
 }
 
 async function commit(next: ActiveSession, settings: Settings): Promise<void> {
@@ -68,18 +84,34 @@ async function commit(next: ActiveSession, settings: Settings): Promise<void> {
   await syncEffects(next, settings);
 }
 
-/** Brings alarms and badge in line with the session (blocking rules join in milestone 5). */
+/** Brings rules, alarms and badge in line with the session. */
 async function syncEffects(s: ActiveSession, settings: Settings): Promise<void> {
+  await syncRules(s, settings);
   await Promise.all([syncAlarms(s, settings), updateBadge(s, settings)]);
 }
 
 async function clearEffects(): Promise<void> {
-  await Promise.all([
-    browser.alarms.clear(ALARM.phaseEnd),
-    browser.alarms.clear(ALARM.warn),
-    browser.alarms.clear(ALARM.badge),
-  ]);
+  await clearSessionRules();
+  await Promise.all(Object.values(ALARM).map((n) => browser.alarms.clear(n)));
   await browser.action.setBadgeText({ text: '' });
+}
+
+async function syncRules(s: ActiveSession, settings: Settings): Promise<void> {
+  if (!isBlockingActive(s, settings.breaks.blockDuringBreak)) {
+    await clearSessionRules();
+    return;
+  }
+  const now = Date.now();
+  const rules = buildSessionRules({
+    tabIds: s.tabIds,
+    ruleMode: s.ruleMode,
+    blocklist: settings.blocking.blocklist,
+    allowlist: settings.blocking.allowlist,
+    unlocked: s.unlocked.filter((u) => u.until > now).map((u) => u.domain),
+    access: await getHostAccess(),
+    blockedPageUrl: blockedPageUrl(),
+  });
+  await applySessionRules(rules);
 }
 
 async function syncAlarms(s: ActiveSession, settings: Settings): Promise<void> {
@@ -98,6 +130,11 @@ async function syncAlarms(s: ActiveSession, settings: Settings): Promise<void> {
   } else {
     await browser.alarms.clear(ALARM.badge);
   }
+
+  // Rebuild rules when the earliest "continue anyway" unlock expires.
+  const expiry = nextUnlockExpiry(s);
+  if (expiry !== null) await browser.alarms.create(ALARM.unlockExpiry, { when: expiry });
+  else await browser.alarms.clear(ALARM.unlockExpiry);
 }
 
 const BADGE_COLORS = { focus: '#5b5bd6', break: '#2f9e6e' } as const;
@@ -221,19 +258,70 @@ async function route(req: Request): Promise<Response> {
     case 'settings/reset':
       return updateSettings(null);
     case 'blocklist/unlock-domain':
+      return mutate((s, st, now) =>
+        canUnlock(s, st, req.domain)
+          ? unlockDomain(s, req.domain, now, st.blocking.unlockMin)
+          : null,
+      );
     case 'alarm/dismiss':
-      // Implemented in milestones 5 and 6.
+      // Implemented in milestone 6.
       return { ok: false, error: 'not-implemented', state: await getState() };
   }
 }
 
+/** "Continue anyway" is only for soft sessions, while blocking is on, for a blocked domain. */
+function canUnlock(s: ActiveSession, settings: Settings, domain: string): boolean {
+  if (s.strictness !== 'soft') return false;
+  if (!isBlockingActive(s, settings.breaks.blockDuringBreak)) return false;
+  if (s.ruleMode === 'allowlist') return true;
+  return settings.blocking.blocklist.some((d) => hostMatches(domain, d));
+}
+
 async function updateSettings(patch: unknown | null): Promise<Response> {
   const current = await getSettings();
-  if (patch === null) await resetSettings();
-  else await setSettings(mergeSettings(current, patch));
   const s = await getActiveSession();
+  const next = patch === null ? mergeSettings(current, {}) : mergeSettings(current, patch);
+  if (s?.strictness === 'hard') {
+    // Hard mode: the blocklist/allowlist can only get stricter until the session ends.
+    const reason =
+      patch === null
+        ? 'Settings are locked during a hard session'
+        : loosensRestrictions(current, next, s.ruleMode);
+    if (reason) return { ok: false, error: reason, state: await getState() };
+  }
+  if (patch === null) await resetSettings();
+  else await setSettings(next);
   if (s) await syncEffects(s, await getSettings());
   return { ok: true, state: await getState() };
+}
+
+/** Host permissions changed (granted from the popup/options): rebuild rules. */
+export function onPermissionsChanged(): Promise<void> {
+  return serialize(async () => {
+    const s = await getActiveSession();
+    if (s) await syncRules(s, await getSettings());
+  });
+}
+
+/**
+ * Safety net for the new-tab race and for redirects Chrome declined: when a tab in the
+ * session window commits a URL that should be blocked, send it to the block page.
+ * `url` is only visible to us for hosts we have host access to, which is exactly the set
+ * that should have been redirected by a rule.
+ */
+export function onTabUrlChanged(tabId: number, windowId: number, url: string): Promise<void> {
+  return serialize(async () => {
+    const s = await getActiveSession();
+    if (!s || s.windowId !== windowId) return;
+    const settings = await getSettings();
+    if (!isBlockingActive(s, settings.breaks.blockDuringBreak)) return;
+    const now = Date.now();
+    const unlocked = s.unlocked.filter((u) => u.until > now).map((u) => u.domain);
+    const { blocklist, allowlist } = settings.blocking;
+    if (!blockedDomainFor(url, s.ruleMode, blocklist, allowlist, unlocked)) return;
+    if (!s.tabIds.includes(tabId)) await commit(addTab(s, tabId), settings);
+    await browser.tabs.update(tabId, { url: `${blockedPageUrl()}?url=${url}` });
+  });
 }
 
 // ---------- browser events ----------
@@ -244,6 +332,7 @@ export function onAlarm(name: string): Promise<void> {
     if (!s) return;
     if (name === ALARM.phaseEnd) await handlePhaseEnd(s, settings);
     else if (name === ALARM.badge) await updateBadge(s, settings);
+    else if (name === ALARM.unlockExpiry) await commit(pruneUnlocks(s, Date.now()), settings);
   });
 }
 
@@ -263,11 +352,31 @@ export function onWindowRemoved(windowId: number): Promise<void> {
   });
 }
 
-export function onTabEnteredWindow(tabId: number, windowId: number): Promise<void> {
+/**
+ * A new tab's first request can fire before its tab ID joins the rules (verified by the
+ * E2E "new-tab race" tests: chrome.tabs.onCreated arrives after navigation starts).
+ * - With host access, onTabUrlChanged sees the URL and redirects the tab.
+ * - Without host access we can't see the URL, so when blocking needs that fallback we
+ *   reload the new tab once its rules are in place; the reload then hits the block rule.
+ */
+export function onTabEnteredWindow(
+  tabId: number,
+  windowId: number,
+  opts: { created: boolean } = { created: false },
+): Promise<void> {
   return serialize(async () => {
     const s = await getActiveSession();
     if (!s || s.windowId !== windowId || s.tabIds.includes(tabId)) return;
-    await commit(addTab(s, tabId), await getSettings());
+    const settings = await getSettings();
+    await commit(addTab(s, tabId), settings);
+    if (opts.created && isBlockingActive(s, settings.breaks.blockDuringBreak)) {
+      const access = await getHostAccess();
+      const blind =
+        s.ruleMode === 'allowlist'
+          ? !access.all
+          : missingAccess(access, settings.blocking.blocklist).length > 0;
+      if (blind) await browser.tabs.reload(tabId).catch(() => undefined);
+    }
   });
 }
 

@@ -124,3 +124,15 @@
   font-size: 1.5rem;
   font-weight: 700;
 }
+
+.hint {
+  max-width: 720px;
+  margin: 0 auto 1rem;
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.hint p {
+  margin: 0;
+}

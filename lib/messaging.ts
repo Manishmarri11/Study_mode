@@ -15,6 +15,7 @@ import {
   type Strictness,
 } from './schema';
 import type { SessionSummary } from './storage';
+import type { HostAccess } from './blocking';
 
 export type StartOverrides = {
   task?: string;
@@ -45,6 +46,8 @@ export type AppState = {
   session: ActiveSession | null;
   settings: Settings;
   summary: SessionSummary | null;
+  /** Host permissions currently granted, so UI can request missing ones on a user gesture. */
+  access: HostAccess;
 };
 
 export type Response =

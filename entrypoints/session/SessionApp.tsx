@@ -6,6 +6,7 @@ import { send, type Request } from '../../lib/messaging';
 import { allowedActions } from '../../lib/session';
 import { badgeText, formatClock, phaseElapsedMs, remainingMs } from '../../lib/timer-math';
 import type { ActiveSession, LogEntry, Phase, Settings } from '../../lib/schema';
+import { missingAccess, originPattern, type HostAccess } from '../../lib/blocking';
 
 const sessionId = new URLSearchParams(location.search).get('session');
 
@@ -20,10 +21,10 @@ export function SessionApp() {
   useTheme(state?.settings.theme);
 
   if (!state) return <main className="session-page" aria-busy="true" />;
-  const { session, settings, summary } = state;
+  const { session, settings, summary, access } = state;
 
   if (session && session.id === sessionId) {
-    return <ActiveView session={session} settings={settings} />;
+    return <ActiveView session={session} settings={settings} access={access} />;
   }
   if (summary && summary.sessionId === sessionId) {
     return <SummaryView entry={summary.entry} />;
@@ -38,7 +39,15 @@ export function SessionApp() {
   );
 }
 
-function ActiveView({ session: s, settings }: { session: ActiveSession; settings: Settings }) {
+function ActiveView({
+  session: s,
+  settings,
+  access,
+}: {
+  session: ActiveSession;
+  settings: Settings;
+  access: HostAccess;
+}) {
   const now = useNow();
   const [error, setError] = useState<string | null>(null);
   const remaining = remainingMs(s, now);
@@ -187,6 +196,7 @@ function ActiveView({ session: s, settings }: { session: ActiveSession; settings
         )}
       </section>
 
+      <AccessHint session={s} settings={settings} access={access} />
       <footer className="foot muted">
         Blocking applies to this window only. It adds friction, it is not a lock.
       </footer>
@@ -296,5 +306,40 @@ function LiveRegion({ text }: { text: string }) {
     <div className="sr-only" aria-live="polite" aria-atomic="true">
       {text}
     </div>
+  );
+}
+
+/**
+ * Without host access, blocked sites show Chrome's own "blocked" error page. This offers
+ * the friendlier block page; the permission prompt needs a click in an extension page.
+ */
+function AccessHint({
+  session: s,
+  settings,
+  access,
+}: {
+  session: ActiveSession;
+  settings: Settings;
+  access: HostAccess;
+}) {
+  const origins =
+    s.ruleMode === 'allowlist'
+      ? access.all
+        ? []
+        : ['<all_urls>']
+      : missingAccess(access, settings.blocking.blocklist).map(originPattern);
+  if (origins.length === 0) return null;
+  const request = () => void browser.permissions.request({ origins }).catch(() => false);
+  return (
+    <aside className="hint card" aria-label="Block page setup">
+      <p>
+        Blocked sites currently show Chrome&apos;s plain error page. Allow Focus Window to show its
+        own block page (with your task and a countdown) on{' '}
+        {s.ruleMode === 'allowlist' ? 'all sites' : 'your blocked sites'}?
+      </p>
+      <button type="button" className="btn" onClick={request}>
+        Allow site access
+      </button>
+    </aside>
   );
 }

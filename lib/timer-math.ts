@@ -10,6 +10,7 @@ export const ALARM = {
   phaseEnd: 'phase-end',
   warn: 'phase-warn',
   badge: 'badge-tick',
+  unlockExpiry: 'unlock-expiry',
 } as const;
 
 export function phaseDurationMs(plan: TimerPlan, phase: Phase): number {
