@@ -1,0 +1,173 @@
+.options {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 2rem 1rem 4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.page-head h1 {
+  font-size: 1.8rem;
+}
+
+.section h2 {
+  font-size: 1.3rem;
+}
+.section h3 {
+  font-size: 1.05rem;
+  margin: 1.5rem 0 0.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+details.section > summary {
+  list-style: revert;
+}
+details.section > summary h2 {
+  display: inline;
+}
+
+fieldset {
+  border: none;
+  padding: 0;
+}
+legend {
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+fieldset .check {
+  margin-bottom: 0.3rem;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0 1.25rem;
+}
+
+.with-suffix {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.with-suffix input {
+  max-width: 8rem;
+}
+
+.field .btn {
+  margin-top: 0.5rem;
+}
+
+input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.add-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.add-row .btn {
+  margin-top: 0;
+}
+
+.domain-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.6rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.domain-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 0.15rem 0.35rem 0.15rem 0.75rem;
+}
+.domain-list .btn-link {
+  font-size: 0.85rem;
+}
+.domain-list .btn-link:disabled {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.banner {
+  margin: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+/* ---------- history ---------- */
+
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 1rem;
+  margin: 0.5rem 0 1.25rem;
+}
+.stat-row dt {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.stat-row dd {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.week th {
+  text-align: left;
+  font-weight: 600;
+  width: 4rem;
+  padding: 0.2rem 0;
+}
+.week td {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0;
+}
+.bar {
+  display: inline-block;
+  height: 0.8rem;
+  min-width: 2px;
+  background: var(--accent);
+  border-radius: 4px;
+}
+.bar-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.log {
+  margin-top: 1.25rem;
+  font-size: 0.92rem;
+}
+.log th,
+.log td {
+  text-align: left;
+  padding: 0.45rem 0.5rem 0.45rem 0;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.log th {
+  color: var(--muted);
+  font-weight: 600;
+}
+.log td:nth-child(2) {
+  overflow-wrap: anywhere;
+}

@@ -272,3 +272,12 @@ export function decideRecovery(
   if (isTimerDue(s, now)) return { kind: 'phaseEnd' };
   return { kind: 'restore' };
 }
+
+// ---------- ambient noise ----------
+
+/** Whether background noise should be playing right now. Silent while paused or waiting. */
+export function ambientWanted(s: ActiveSession, music: Settings['music']): boolean {
+  if (music.source !== 'ambient' || music.volume <= 0) return false;
+  if (s.pausedAt !== null || s.awaitingChoice) return false;
+  return s.phase === 'focus' ? music.playDuring.focus : music.playDuring.break;
+}

@@ -5,11 +5,28 @@ import { useTheme } from '../../components/theme';
 import { send, type Request } from '../../lib/messaging';
 import { allowedActions } from '../../lib/session';
 import { badgeText, formatClock, phaseElapsedMs, remainingMs } from '../../lib/timer-math';
+import { formatMinutes } from '../../lib/stats';
 import type { ActiveSession, LogEntry, Phase, Settings } from '../../lib/schema';
 import { missingAccess, originPattern, type HostAccess } from '../../lib/blocking';
 import { NotifyToggle } from '../../components/NotifyToggle';
 
 const sessionId = new URLSearchParams(location.search).get('session');
+
+const BREAK_IDEAS = [
+  'Stand up and stretch for a minute.',
+  'Drink a glass of water.',
+  'Look at something far away to rest your eyes.',
+  'Take a short walk, even just around the room.',
+  'Breathe slowly: in for 4, out for 6, a few times.',
+  'Step away from the screen. The timer will wait.',
+];
+
+/** During a break, show the round just completed (roundIndex already counts it). */
+function currentRound(s: ActiveSession): number {
+  const n = s.plan.sessionsBeforeLong;
+  const completed = s.phase === 'focus' ? s.roundIndex : Math.max(0, s.roundIndex - 1);
+  return (completed % n) + 1;
+}
 
 const PHASE_LABEL: Record<Phase, string> = {
   focus: 'Focus',
@@ -105,7 +122,7 @@ function ActiveView({
         <span className="phase-pill">{PHASE_LABEL[s.phase]}</span>
         {s.endMode === 'pomodoro' && (
           <span className="muted">
-            Round {(s.roundIndex % s.plan.sessionsBeforeLong) + 1} of {s.plan.sessionsBeforeLong}
+            Round {currentRound(s)} of {s.plan.sessionsBeforeLong}
           </span>
         )}
         <button
@@ -200,6 +217,9 @@ function ActiveView({
           >
             Stop alarm
           </button>
+        )}
+        {s.phase !== 'focus' && !s.awaitingChoice && settings.breaks.suggestions && (
+          <p className="break-idea">{BREAK_IDEAS[s.roundIndex % BREAK_IDEAS.length]}</p>
         )}
         <div className="finish-row">{finishButton}</div>
         {error && (
@@ -296,13 +316,6 @@ function SummaryView({ entry }: { entry: LogEntry }) {
       </section>
     </main>
   );
-}
-
-export function formatMinutes(min: number): string {
-  if (min < 1) return 'under a minute';
-  const h = Math.floor(min / 60);
-  const m = Math.round(min % 60);
-  return h ? `${h} h ${m} min` : `${m} min`;
 }
 
 /**

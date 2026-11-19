@@ -1,7 +1,10 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import {
+  classifyFocus,
   handleRequest,
+  onSessionFocusLost,
+  onSessionFocusReturned,
   onAlarm,
   onNotificationClicked,
   onNotificationClosed,
@@ -13,6 +16,7 @@ import {
   recover,
 } from '../lib/controller';
 import { parseRequest, type Response } from '../lib/messaging';
+import { FOCUS_LOSS_DELAY_MS, FocusTracker } from '../lib/focus';
 
 export default defineBackground(() => {
   // All listeners are registered synchronously at top level so MV3 can wake us for them.
@@ -37,6 +41,18 @@ export default defineBackground(() => {
   browser.alarms.onAlarm.addListener((alarm) => void onAlarm(alarm.name));
 
   browser.windows.onRemoved.addListener((windowId) => void onWindowRemoved(windowId));
+
+  // Leaving the session window pauses the timer (if enabled), after a short debounce.
+  const focus = new FocusTracker({
+    delayMs: FOCUS_LOSS_DELAY_MS,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (t) => clearTimeout(t),
+    onLost: () => void onSessionFocusLost(),
+    onReturned: () => void onSessionFocusReturned(),
+  });
+  browser.windows.onFocusChanged.addListener((windowId) => {
+    void classifyFocus(windowId).then((target) => focus.update(target));
+  });
 
   browser.tabs.onCreated.addListener((tab) => {
     if (tab.id !== undefined) void onTabEnteredWindow(tab.id, tab.windowId, { created: true });

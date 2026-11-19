@@ -43,3 +43,18 @@ legend {
   font-variant-numeric: tabular-nums;
   margin: 0;
 }
+
+.overrides {
+  margin: 0 0 1rem;
+}
+.overrides textarea {
+  resize: vertical;
+}
+
+.links {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}

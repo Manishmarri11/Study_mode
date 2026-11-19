@@ -59,7 +59,7 @@ export type Settings = {
     textScale: number;
     minimal: boolean;
   };
-  /** Schema only. Ambient sound is not shipped yet (stretch milestone). */
+  /** Optional generated background noise (white/pink/brown), played from the offscreen document. */
   music: {
     source: 'off' | 'ambient';
     ambientType: 'white' | 'pink' | 'brown';
@@ -469,4 +469,30 @@ export function validateLog(input: unknown): LogEntry[] {
     .map(validateLogEntry)
     .filter((e): e is LogEntry => e !== null)
     .slice(-MAX_LOG_ENTRIES);
+}
+
+// ---------- timer presets ----------
+
+/** Applies a preset's lengths. "custom" keeps the current lengths. */
+export function applyPreset(timer: Settings['timer'], preset: TimerPreset): Settings['timer'] {
+  return preset === 'custom' ? { ...timer, preset } : { ...timer, ...PRESETS[preset], preset };
+}
+
+/** Which preset the given lengths match, or "custom". */
+export function detectPreset(
+  timer: Pick<Settings['timer'], 'focusMin' | 'shortBreakMin' | 'longBreakMin'>,
+): TimerPreset {
+  for (const [name, p] of Object.entries(PRESETS) as [
+    Exclude<TimerPreset, 'custom'>,
+    Partial<Settings['timer']>,
+  ][]) {
+    if (
+      p.focusMin === timer.focusMin &&
+      p.shortBreakMin === timer.shortBreakMin &&
+      p.longBreakMin === timer.longBreakMin
+    ) {
+      return name;
+    }
+  }
+  return 'custom';
 }

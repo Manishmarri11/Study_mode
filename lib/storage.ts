@@ -122,3 +122,18 @@ export async function setRinging(ringing: boolean): Promise<void> {
   if (ringing) await browser.storage.session.set({ [RINGING_KEY]: true });
   else await browser.storage.session.remove(RINGING_KEY);
 }
+
+// ---------- ambient playback state (session storage) ----------
+
+const AMBIENT_KEY = 'ambient';
+
+/** "kind|volume" of the noise currently playing, or null. */
+export async function getAmbientState(): Promise<string | null> {
+  const data = await browser.storage.session.get(AMBIENT_KEY);
+  return typeof data[AMBIENT_KEY] === 'string' ? (data[AMBIENT_KEY] as string) : null;
+}
+
+export async function setAmbientState(state: string | null): Promise<void> {
+  if (state) await browser.storage.session.set({ [AMBIENT_KEY]: state });
+  else await browser.storage.session.remove(AMBIENT_KEY);
+}

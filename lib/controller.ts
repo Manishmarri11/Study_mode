@@ -7,6 +7,7 @@ import { browser } from 'wxt/browser';
 import {
   addTab,
   allowedActions,
+  ambientWanted,
   breakAfterFocus,
   createSession,
   decideRecovery,
@@ -14,6 +15,8 @@ import {
   extend,
   isBlockingActive,
   isTimerDue,
+  onFocusLost,
+  onFocusReturned,
   nextUnlockExpiry,
   onPhaseTimerEnd,
   pause,
@@ -37,9 +40,17 @@ import {
   missingAccess,
 } from './blocking';
 import { ALARM, badgeText, plannedAlarms, remainingMs } from './timer-math';
-import { mergeSettings, type ActiveSession, type EndedBy, type Settings } from './schema';
+import {
+  DEFAULT_SETTINGS,
+  mergeSettings,
+  migrateSettings,
+  type ActiveSession,
+  type EndedBy,
+  type Settings,
+} from './schema';
 import {
   appendLog,
+  clearLog,
   getActiveSession,
   getLastSummary,
   getSettings,
@@ -49,9 +60,11 @@ import {
   setSettings,
   getRinging,
   setRinging,
+  getAmbientState,
+  setAmbientState,
 } from './storage';
 import type { AppState, Request, Response, StartOverrides } from './messaging';
-import { closeOffscreen, playSound, stopSound } from './audio';
+import { closeOffscreen, playSound, startAmbient, stopAmbient, stopSound } from './audio';
 import {
   clearNotification,
   NOTIFICATION_ID,
@@ -60,6 +73,7 @@ import {
   warnText,
 } from './notifications';
 import type { PhaseEndEvent } from './session';
+import type { FocusTarget } from './focus';
 import {
   createSessionWindow,
   focusWindow,
@@ -100,6 +114,18 @@ async function commit(next: ActiveSession, settings: Settings): Promise<void> {
 async function syncEffects(s: ActiveSession, settings: Settings): Promise<void> {
   await syncRules(s, settings);
   await Promise.all([syncAlarms(s, settings), updateBadge(s, settings)]);
+  await syncAmbient(s, settings).catch((e: unknown) => console.warn('[ambient]', e));
+}
+
+/** Starts, adjusts or fades out background noise to match the session and settings. */
+async function syncAmbient(s: ActiveSession, settings: Settings): Promise<void> {
+  const m = settings.music;
+  const want = ambientWanted(s, m) ? `${m.ambientType}|${m.volume}` : null;
+  const current = await getAmbientState();
+  if (want === current) return;
+  if (want) await startAmbient(m.ambientType, m.volume, m.fadeSec);
+  else await stopAmbient(m.fadeSec);
+  await setAmbientState(want);
 }
 
 async function clearEffects(): Promise<void> {
@@ -108,6 +134,9 @@ async function clearEffects(): Promise<void> {
   await browser.action.setBadgeText({ text: '' });
   await dismissAlarm();
   await clearNotification(NOTIFICATION_ID.warn);
+  // Session over: stop all audio (alarm and ambient) and close the offscreen document.
+  await setAmbientState(null);
+  await closeOffscreen();
 }
 
 // ---------- alarm sound + notifications ----------
@@ -315,9 +344,19 @@ async function route(req: Request): Promise<Response> {
       return { ok: true, state: await getState() };
     }
     case 'settings/update':
-      return updateSettings(req.patch);
+      return updateSettings({ kind: 'patch', patch: req.patch });
     case 'settings/reset':
-      return updateSettings(null);
+      return updateSettings({ kind: 'reset' });
+    case 'settings/import':
+      return updateSettings({ kind: 'import', data: req.data });
+    case 'alarm/preview': {
+      const { volume } = (await getSettings()).alarm;
+      await playSound(req.sound, volume, false);
+      return { ok: true, state: await getState() };
+    }
+    case 'log/clear':
+      await clearLog();
+      return { ok: true, state: await getState() };
     case 'blocklist/unlock-domain':
       return mutate((s, st, now) =>
         canUnlock(s, st, req.domain)
@@ -330,7 +369,8 @@ async function route(req: Request): Promise<Response> {
     case 'audio/idle':
       // The offscreen document finished playing: close it so it doesn't linger.
       await setRinging(false);
-      await closeOffscreen();
+      // Don't close if ambient noise was (re)started after the document reported idle.
+      if ((await getAmbientState()) === null) await closeOffscreen();
       return { ok: true, state: await getState() };
   }
 }
@@ -343,19 +383,24 @@ function canUnlock(s: ActiveSession, settings: Settings, domain: string): boolea
   return settings.blocking.blocklist.some((d) => hostMatches(domain, d));
 }
 
-async function updateSettings(patch: unknown | null): Promise<Response> {
+type SettingsChange =
+  { kind: 'patch'; patch: unknown } | { kind: 'import'; data: unknown } | { kind: 'reset' };
+
+async function updateSettings(change: SettingsChange): Promise<Response> {
   const current = await getSettings();
   const s = await getActiveSession();
-  const next = patch === null ? mergeSettings(current, {}) : mergeSettings(current, patch);
+  const next =
+    change.kind === 'patch'
+      ? mergeSettings(current, change.patch)
+      : change.kind === 'import'
+        ? migrateSettings(change.data)
+        : DEFAULT_SETTINGS;
   if (s?.strictness === 'hard') {
     // Hard mode: the blocklist/allowlist can only get stricter until the session ends.
-    const reason =
-      patch === null
-        ? 'Settings are locked during a hard session'
-        : loosensRestrictions(current, next, s.ruleMode);
+    const reason = loosensRestrictions(current, next, s.ruleMode);
     if (reason) return { ok: false, error: reason, state: await getState() };
   }
-  if (patch === null) await resetSettings();
+  if (change.kind === 'reset') await resetSettings();
   else await setSettings(next);
   if (s) await syncEffects(s, await getSettings());
   return { ok: true, state: await getState() };
@@ -502,17 +547,62 @@ export function recover(): Promise<void> {
         if (s) await finalize(s, decision.endedBy);
         return;
       case 'phaseEnd':
-        if (s) await handlePhaseEnd(reconcileTabs(s, tabs ?? []), settings);
+        if (s) await handlePhaseEnd(await reconcileTabs(s, tabs ?? []), settings);
         return;
       case 'restore':
-        if (s) await commit(reconcileTabs(s, tabs ?? []), settings);
+        if (s) await commit(await reconcileTabs(s, tabs ?? []), settings);
         return;
     }
   });
 }
 
-/** Tab IDs may have drifted while the worker slept: trust the live window. */
-function reconcileTabs(s: ActiveSession, live: number[]): ActiveSession {
-  const tabIds = live.includes(s.sessionTabId) ? live : [s.sessionTabId, ...live];
-  return { ...s, tabIds };
+/**
+ * Tab IDs may have drifted while the worker slept: trust the live window.
+ * If the pinned session tab is gone, bring it back so the timer stays visible.
+ */
+async function reconcileTabs(s: ActiveSession, live: number[]): Promise<ActiveSession> {
+  if (live.includes(s.sessionTabId)) return { ...s, tabIds: live };
+  const sessionTabId = await reopenSessionTab(s.windowId, s.id);
+  return { ...s, sessionTabId, tabIds: [sessionTabId, ...live] };
+}
+
+// ---------- focus loss ----------
+
+/**
+ * Classifies a focus change for the FocusTracker: true = session window, false = elsewhere
+ * (another window or another app), null = ignore (no session, or a DevTools window).
+ */
+export async function classifyFocus(windowId: number): Promise<FocusTarget> {
+  const s = await getActiveSession();
+  if (!s) return null;
+  if (windowId === s.windowId) return true;
+  if (windowId === browser.windows.WINDOW_ID_NONE) return false;
+  const win = await browser.windows.get(windowId).catch(() => null);
+  return win?.type === 'devtools' ? null : false;
+}
+
+export function onSessionFocusLost(): Promise<void> {
+  return serialize(async () => {
+    const [s, settings] = await Promise.all([getActiveSession(), getSettings()]);
+    if (!s) return;
+    const next = onFocusLost(s, Date.now(), settings.blocking.pauseWhenWindowLosesFocus);
+    if (next === s) return;
+    await commit(next, settings);
+    if (next.pauseReason === 'focusLoss' && settings.alarm.notify) {
+      await showNotification(NOTIFICATION_ID.focusLoss, {
+        title: 'Timer paused',
+        message: 'Come back to your focus window to keep going.',
+      });
+    }
+  });
+}
+
+export function onSessionFocusReturned(): Promise<void> {
+  return serialize(async () => {
+    await clearNotification(NOTIFICATION_ID.focusLoss);
+    const [s, settings] = await Promise.all([getActiveSession(), getSettings()]);
+    if (!s) return;
+    const next = onFocusReturned(s, Date.now());
+    if (next !== s) await commit(next, settings);
+  });
 }

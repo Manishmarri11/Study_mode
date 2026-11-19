@@ -8,6 +8,8 @@ import {
   isObj,
   normalizeDomain,
   LIMITS,
+  SOUND_IDS,
+  type SoundId,
   type ActiveSession,
   type EndMode,
   type RuleMode,
@@ -39,6 +41,10 @@ export type Request =
   | { type: 'session/get-state' }
   | { type: 'settings/update'; patch: unknown }
   | { type: 'settings/reset' }
+  /** Replaces all settings with an imported (validated, migrated) object. */
+  | { type: 'settings/import'; data: unknown }
+  | { type: 'alarm/preview'; sound: SoundId }
+  | { type: 'log/clear' }
   | { type: 'blocklist/unlock-domain'; domain: string }
   | { type: 'alarm/dismiss' }
   /** From the offscreen document: playback finished. */
@@ -70,6 +76,7 @@ const SIMPLE_TYPES = new Set<Request['type']>([
   'settings/reset',
   'alarm/dismiss',
   'audio/idle',
+  'log/clear',
 ]);
 
 const MAX_WORKSPACE_TABS = 10;
@@ -124,6 +131,12 @@ export function parseRequest(raw: unknown): Request | null {
     }
     case 'settings/update':
       return isObj(raw.patch) ? { type, patch: raw.patch } : null;
+    case 'settings/import':
+      return isObj(raw.data) ? { type, data: raw.data } : null;
+    case 'alarm/preview': {
+      const sound = SOUND_IDS.find((x) => x === raw.sound);
+      return sound ? { type, sound } : null;
+    }
     case 'blocklist/unlock-domain': {
       const domain = typeof raw.domain === 'string' ? normalizeDomain(raw.domain) : null;
       return domain ? { type, domain } : null;

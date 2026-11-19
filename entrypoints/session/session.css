@@ -150,3 +150,10 @@
 .foot p {
   margin: 0;
 }
+
+.break-idea {
+  margin: 0.5rem 0 0;
+  padding: 0.6rem 1rem;
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
